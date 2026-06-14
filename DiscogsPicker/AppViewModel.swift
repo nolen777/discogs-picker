@@ -17,7 +17,8 @@ final class AppViewModel: ObservableObject {
     private let cacheFreshnessInterval: TimeInterval = 6 * 60 * 60
     private let autoRefreshInterval: Duration = .seconds(5 * 60)
     private let recentPickLimit = 15
-    private var preparedRelease: CollectionRelease?
+    private let preparedReleaseTargetCount = 2
+    private var preparedReleases: [CollectionRelease] = []
     private var prepareNextTask: Task<Void, Never>?
     private var recentlyPickedInstanceIds: [Int] = []
     private var backStack: [CollectionRelease] = []
@@ -43,7 +44,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var canPickAnother: Bool {
-        releases.count > 1 && preparedRelease != nil && !isPreparingNextRelease
+        releases.count > 1 && !preparedReleases.isEmpty
     }
 
     var canGoBack: Bool {
@@ -51,7 +52,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var nextReleaseForNavigation: CollectionRelease? {
-        forwardStack.last ?? preparedRelease
+        forwardStack.last ?? preparedReleases.first
     }
 
     var previousReleaseForNavigation: CollectionRelease? {
@@ -105,7 +106,7 @@ final class AppViewModel: ObservableObject {
             try keychain.save(credentials: cleanCredentials)
             let fetchedReleases = try await api.fetchCollection(credentials: cleanCredentials)
             let releaseToPreserve = currentRelease
-            let preparedReleaseToPreserve = preparedRelease
+            let preparedReleasesToPreserve = preparedReleases
             let cached = CachedCollection(
                 username: cleanCredentials.username,
                 fetchedAt: Date(),
@@ -122,7 +123,7 @@ final class AppViewModel: ObservableObject {
             errorMessage = nil
 
             if pickNewRelease || releaseToPreserve == nil {
-                preparedRelease = nil
+                preparedReleases = []
                 clearForwardHistory()
                 prepareNextTask?.cancel()
                 prepareNextTask = nil
@@ -131,7 +132,7 @@ final class AppViewModel: ObservableObject {
             } else {
                 applyRefreshedSelection(
                     current: releaseToPreserve,
-                    prepared: preparedReleaseToPreserve,
+                    prepared: preparedReleasesToPreserve,
                     refreshedReleases: fetchedReleases
                 )
             }
@@ -179,7 +180,7 @@ final class AppViewModel: ObservableObject {
     private func chooseNextRelease() -> Bool {
         guard !releases.isEmpty else {
             currentRelease = nil
-            preparedRelease = nil
+            preparedReleases = []
             prepareNextTask?.cancel()
             prepareNextTask = nil
             isPreparingNextRelease = false
@@ -192,17 +193,17 @@ final class AppViewModel: ObservableObject {
             backStack = []
             forwardStack = []
             display(releases[0], preservingCurrentInBackStack: false)
-            preparedRelease = nil
+            preparedReleases = []
             prepareNextTask?.cancel()
             prepareNextTask = nil
             isPreparingNextRelease = false
             return true
         }
 
-        if let preparedRelease {
+        if let preparedRelease = preparedReleases.first {
             display(preparedRelease, preservingCurrentInBackStack: true)
-            self.preparedRelease = nil
-            prepareNextRelease()
+            preparedReleases.removeFirst()
+            prepareNextReleases()
             return true
         }
 
@@ -211,66 +212,96 @@ final class AppViewModel: ObservableObject {
         }
 
         display(release, preservingCurrentInBackStack: true)
-        prepareNextRelease()
+        prepareNextReleases()
         return true
     }
 
     private func applyRefreshedSelection(
         current: CollectionRelease?,
-        prepared: CollectionRelease?,
+        prepared: [CollectionRelease],
         refreshedReleases: [CollectionRelease]
     ) {
         let refreshedCurrent = current.flatMap { refreshedVersion(of: $0, in: refreshedReleases) }
-        let refreshedPrepared = prepared.flatMap { refreshedVersion(of: $0, in: refreshedReleases) }
+        let refreshedPrepared = prepared.compactMap { refreshedVersion(of: $0, in: refreshedReleases) }
+        prepareNextTask?.cancel()
+        prepareNextTask = nil
 
         if let refreshedCurrent {
             currentRelease = refreshedCurrent
 
-            if let refreshedPrepared, refreshedPrepared != refreshedCurrent {
-                preparedRelease = refreshedPrepared
-                isPreparingNextRelease = false
-            } else {
-                preparedRelease = nil
-                prepareNextTask?.cancel()
-                prepareNextTask = nil
-                isPreparingNextRelease = false
-                prepareNextRelease()
-            }
-            return
-        }
-
-        if let refreshedPrepared {
-            currentRelease = refreshedPrepared
-            rememberPicked(refreshedPrepared)
-            preparedRelease = nil
-            prepareNextTask?.cancel()
-            prepareNextTask = nil
+            preparedReleases = uniquePreparedReleases(
+                from: refreshedPrepared,
+                excluding: [refreshedCurrent.instanceId]
+            )
             isPreparingNextRelease = false
-            prepareNextRelease()
+            prepareNextReleases()
             return
         }
 
-        preparedRelease = nil
-        prepareNextTask?.cancel()
-        prepareNextTask = nil
+        if let firstPrepared = refreshedPrepared.first {
+            currentRelease = firstPrepared
+            rememberPicked(firstPrepared)
+            preparedReleases = uniquePreparedReleases(
+                from: Array(refreshedPrepared.dropFirst()),
+                excluding: [firstPrepared.instanceId]
+            )
+            isPreparingNextRelease = false
+            prepareNextReleases()
+            return
+        }
+
+        preparedReleases = []
         isPreparingNextRelease = false
         chooseRandom()
     }
 
-    private func prepareNextRelease() {
+    private func prepareNextReleases() {
         guard releases.count > 1 else { return }
 
         prepareNextTask?.cancel()
-        isPreparingNextRelease = true
+        prepareNextTask = nil
 
-        let release = randomRelease(excluding: currentRelease)
+        let missingCount = preparedReleaseTargetCount - preparedReleases.count
+        guard missingCount > 0 else {
+            isPreparingNextRelease = false
+            return
+        }
+
+        isPreparingNextRelease = preparedReleases.isEmpty
+
+        var excludedInstanceIds = Set(preparedReleases.map(\.instanceId))
+        if let currentRelease {
+            excludedInstanceIds.insert(currentRelease.instanceId)
+        }
+
+        let releasesToPrepare = randomReleases(count: missingCount, excluding: excludedInstanceIds)
+        guard !releasesToPrepare.isEmpty else {
+            isPreparingNextRelease = false
+            return
+        }
+
         prepareNextTask = Task { [weak self] in
-            await Self.prefetchArtwork(for: release)
+            await Self.prefetchArtwork(for: releasesToPrepare)
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
-                self?.preparedRelease = release
-                self?.isPreparingNextRelease = false
+                guard let self else { return }
+
+                let currentInstanceId = self.currentRelease?.instanceId
+                let existingPreparedIds = Set(self.preparedReleases.map(\.instanceId))
+                let releasesToAppend = releasesToPrepare.filter { release in
+                    release.instanceId != currentInstanceId &&
+                        !existingPreparedIds.contains(release.instanceId)
+                }
+
+                self.preparedReleases.append(contentsOf: releasesToAppend)
+                self.preparedReleases = Array(self.preparedReleases.prefix(self.preparedReleaseTargetCount))
+                self.prepareNextTask = nil
+                self.isPreparingNextRelease = false
+
+                if self.preparedReleases.count < self.preparedReleaseTargetCount {
+                    self.prepareNextReleases()
+                }
             }
         }
     }
@@ -288,21 +319,50 @@ final class AppViewModel: ObservableObject {
     private func reconcilePreparedRelease() {
         guard releases.count > 1 else { return }
 
-        if preparedRelease?.instanceId == currentRelease?.instanceId {
-            preparedRelease = nil
+        if let currentRelease {
+            preparedReleases.removeAll { release in
+                release.instanceId == currentRelease.instanceId
+            }
+        }
+
+        if preparedReleases.isEmpty {
             prepareNextTask?.cancel()
             prepareNextTask = nil
             isPreparingNextRelease = false
         }
 
-        if preparedRelease == nil && !isPreparingNextRelease {
-            prepareNextRelease()
+        if preparedReleases.count < preparedReleaseTargetCount && !isPreparingNextRelease {
+            prepareNextReleases()
         }
     }
 
     private func randomRelease(excluding excludedRelease: CollectionRelease?) -> CollectionRelease? {
+        var excludedInstanceIds = Set<Int>()
+        if let excludedRelease {
+            excludedInstanceIds.insert(excludedRelease.instanceId)
+        }
+        return randomRelease(excluding: excludedInstanceIds)
+    }
+
+    private func randomReleases(count: Int, excluding excludedInstanceIds: Set<Int>) -> [CollectionRelease] {
+        var selectedReleases: [CollectionRelease] = []
+        var excludedInstanceIds = excludedInstanceIds
+
+        for _ in 0..<count {
+            guard let release = randomRelease(excluding: excludedInstanceIds) else {
+                break
+            }
+
+            selectedReleases.append(release)
+            excludedInstanceIds.insert(release.instanceId)
+        }
+
+        return selectedReleases
+    }
+
+    private func randomRelease(excluding excludedInstanceIds: Set<Int>) -> CollectionRelease? {
         let eligibleReleases = releases.filter { candidate in
-            candidate.instanceId != excludedRelease?.instanceId
+            !excludedInstanceIds.contains(candidate.instanceId)
         }
         guard !eligibleReleases.isEmpty else { return nil }
 
@@ -312,6 +372,27 @@ final class AppViewModel: ObservableObject {
         }
 
         return (preferredReleases.isEmpty ? eligibleReleases : preferredReleases).randomElement()
+    }
+
+    private func uniquePreparedReleases(
+        from releases: [CollectionRelease],
+        excluding excludedInstanceIds: Set<Int>
+    ) -> [CollectionRelease] {
+        var seenInstanceIds = excludedInstanceIds
+        var uniqueReleases: [CollectionRelease] = []
+
+        for release in releases {
+            guard !seenInstanceIds.contains(release.instanceId) else { continue }
+
+            seenInstanceIds.insert(release.instanceId)
+            uniqueReleases.append(release)
+
+            if uniqueReleases.count == preparedReleaseTargetCount {
+                break
+            }
+        }
+
+        return uniqueReleases
     }
 
     private func rememberPicked(_ release: CollectionRelease?) {
@@ -374,13 +455,13 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    nonisolated private static func prefetchArtwork(for release: CollectionRelease?) async {
-        guard let release else { return }
-
+    nonisolated private static func prefetchArtwork(for releases: [CollectionRelease]) async {
         await withTaskGroup(of: Void.self) { group in
-            for url in release.basicInformation.artworkURLsForPrefetch {
-                group.addTask {
-                    _ = try? await URLSession.shared.data(from: url)
+            for release in releases {
+                for url in release.basicInformation.artworkURLsForPrefetch {
+                    group.addTask {
+                        _ = try? await URLSession.shared.data(from: url)
+                    }
                 }
             }
         }
@@ -402,7 +483,7 @@ final class AppViewModel: ObservableObject {
     private func clearDisplayedCollection() {
         releases = []
         currentRelease = nil
-        preparedRelease = nil
+        preparedReleases = []
         prepareNextTask?.cancel()
         prepareNextTask = nil
         isPreparingNextRelease = false
