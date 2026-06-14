@@ -86,6 +86,11 @@ final class AppViewModel: ObservableObject {
         await syncCollection(pickNewRelease: false, reportErrors: false)
     }
 
+    func chooseRandomAfterLeavingForeground() {
+        guard hasCredentials, releases.count > 1 else { return }
+        chooseRandom()
+    }
+
     func syncCollection(pickNewRelease: Bool = true, reportErrors: Bool = true) async {
         guard trimmedCredentials().isComplete else {
             if reportErrors {
