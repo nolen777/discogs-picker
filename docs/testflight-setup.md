@@ -2,6 +2,8 @@
 
 This repo has a manual GitHub Actions workflow at `.github/workflows/testflight.yml`. It archives the app on the self-hosted macOS runner, exports an App Store Connect IPA, and optionally uploads it to TestFlight.
 
+The workflow selects `/Applications/Xcode-27.2.app` on the runner and checks that its iOS SDK is version 27 or later before signing or uploading. If the runner's Xcode installation changes, update `DEVELOPER_DIR` in the workflow.
+
 ## Apple Developer
 
 1. In Apple Developer > Certificates, Identifiers & Profiles, create an explicit App ID for `net.danielcrosby.discogspicker`.

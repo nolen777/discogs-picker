@@ -15,6 +15,7 @@ permissions:
 env:
   BUILD_DIR: /tmp/discogs-picker-${{ github.run_id }}
   KEYCHAIN_NAME: discogs-picker-build-${{ github.run_id }}.keychain
+  DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
 
 jobs:
   archive-and-upload:
@@ -31,6 +32,17 @@ jobs:
         uses: actions/checkout@v6
         with:
           clean: false
+
+      - name: Verify iOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $sdk_version"
+          if (( ${sdk_version%%.*} < 27 )); then
+            echo "TestFlight uploads require the iOS 27 SDK or later."
+            exit 1
+          fi
 
       - name: Install Signing Certificate
         env:
