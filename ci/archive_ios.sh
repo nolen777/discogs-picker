@@ -2,8 +2,6 @@
 
 set -euxo pipefail
 
-export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
-
 if [ "$#" -ne 3 ]; then
   echo "Usage: $0 <output_path> <team_id> <app_profile_uuid>"
   exit 1
