@@ -21,4 +21,4 @@ xcodebuild -project DiscogsPicker.xcodeproj -scheme DiscogsPicker -configuration
 
 ## TestFlight
 
-The GitHub Actions workflow in `.github/workflows/testflight.yml` archives and uploads builds to TestFlight from the self-hosted macOS runner. See `docs/testflight-setup.md` for the Apple Developer and GitHub secrets checklist.
+The app owner's shared [iOS TestFlight workflow](https://github.com/nolen777/ios-ci/actions/workflows/testflight.yml) archives and uploads Crate Shuffle from Maxdan. Select `crate-shuffle` when running it. See [TestFlight setup](docs/testflight-setup.md) for the Apple Developer configuration.

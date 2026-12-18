@@ -1,6 +1,6 @@
 # TestFlight CI Setup
 
-This repo has a manual GitHub Actions workflow at `.github/workflows/testflight.yml`. It archives the app on the self-hosted macOS runner, exports an App Store Connect IPA, and optionally uploads it to TestFlight.
+Crate Shuffle uses the app owner's private [iOS TestFlight CI repository](https://github.com/nolen777/ios-ci). Its manual workflow archives the app on Maxdan, exports an App Store Connect IPA, and optionally uploads it to TestFlight.
 
 The workflow selects `/Applications/Xcode-27.2.app` on the runner and checks that its iOS SDK is version 27 or later before signing or uploading. If the runner's Xcode installation changes, update `DEVELOPER_DIR` in the workflow.
 
@@ -21,12 +21,12 @@ The workflow selects `/Applications/Xcode-27.2.app` on the runner and checks tha
 
 ## GitHub Secrets
 
-Add these repository secrets:
+The shared CI repository's `testflight` environment contains these signing credentials:
 
 - `APPLE_TEAM_ID`: your Apple Developer Team ID.
 - `IOS_CERTIFICATE`: base64-encoded `.p12` distribution certificate.
 - `IOS_CERTIFICATE_PWD`: password used when exporting the `.p12`.
-- `IOS_PROVISIONING_PROFILE`: base64-encoded App Store `.mobileprovision` profile.
+- `CRATE_SHUFFLE_PROFILE`: base64-encoded App Store `.mobileprovision` profile for Crate Shuffle.
 - `APP_STORE_CONNECT_API_KEY_ID`: App Store Connect API Key ID.
 - `APP_STORE_CONNECT_API_ISSUER_ID`: App Store Connect API Issuer ID.
 - `APP_STORE_CONNECT_API_KEY`: full `.p8` API key contents, including the begin and end lines.
@@ -41,6 +41,6 @@ base64 -i path/to/profile.mobileprovision | pbcopy
 
 ## First Run
 
-Run the `iOS TestFlight` workflow manually from GitHub Actions with `skip_upload` checked first. If archive and export pass, run it again with `skip_upload` unchecked to upload to TestFlight.
+Run the shared [iOS TestFlight workflow](https://github.com/nolen777/ios-ci/actions/workflows/testflight.yml), select `crate-shuffle` and the source ref, and check `skip_upload` to test archive and export. Run it with `skip_upload` unchecked to upload to TestFlight.
 
-The workflow uses `GITHUB_RUN_NUMBER` as the App Store build number, so every CI run gets a higher build number automatically.
+The shared workflow generates build numbers above the original Crate Shuffle CI builds.
